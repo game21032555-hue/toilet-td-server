@@ -1,17 +1,1 @@
-{
-  "name": "toilet-td-multiplayer-server",
-  "version": "1.0.0",
-  "private": true,
-  "description": "WebSocket room server for Toilet Tower Defense 3D",
-  "main": "server.js",
-  "scripts": {
-    "start": "node server.js",
-    "check": "node --check server.js"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "dependencies": {
-    "ws": "^8.18.0"
-  }
-}
+{"name":"toilet-td-multiplayer-server","version":"2.0.0","private":true,"main":"server.js","scripts":{"start":"node server.js","check":"node --check server.js"},"engines":{"node":">=18"}}

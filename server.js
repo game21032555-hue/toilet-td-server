@@ -1,131 +1,43 @@
-'use strict';
-
-const http = require('node:http');
-const crypto = require('node:crypto');
-const WebSocket = require('ws');
-
-const PORT = Number(process.env.PORT || 10000);
-const ROOM_CAPACITY = Number(process.env.ROOM_CAPACITY || 20);
-const MAX_MESSAGE = 16 * 1024;
-const rooms = new Map();
-const clients = new Map();
-let nextPlayerId = 1;
-let nextRoomId = 1;
-
-const server = http.createServer((req, res) => {
-  if (req.url === '/health') {
-    res.writeHead(200, {'content-type':'application/json'});
-    return res.end(JSON.stringify({ok:true, service:'toilet-td-multiplayer', rooms:rooms.size, players:clients.size}));
-  }
-  res.writeHead(200, {'content-type':'text/plain; charset=utf-8'});
-  res.end('Toilet TD Multiplayer WebSocket Server V1');
-});
-const wss = new WebSocket.Server({server, maxPayload:MAX_MESSAGE});
-
-function send(ws, data) {
-  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
+// Toilet TD online relay server (no dependencies). Run: node server.js   (PORT env var optional, default 8080)
+// Rooms hold up to 20 players; when full a new room is created automatically.
+// NOTE: inventories live on each player's phone. This server only relays messages (positions, party start, trades).
+const http=require('http'),crypto=require('crypto');
+const PORT=process.env.PORT||10000,CAP=Number(process.env.ROOM_CAPACITY||20),GUID='258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const rooms=new Map();let rid=1,pid=1;
+// Developer password lives ONLY here (environment variable DEV_PASSWORD) - never inside the app.
+const DEVPW=process.env.DEV_PASSWORD||'',dh=x=>crypto.createHash('sha256').update(String(x)).digest(),ipFail=new Map();
+setInterval(()=>ipFail.clear(),10*60*1000);
+function findRoom(){for(const r of rooms.values())if(r.players.size<CAP)return r;const r={id:rid++,players:new Map()};rooms.set(r.id,r);return r}
+function frame(str){const b=Buffer.from(str),n=b.length;let h;if(n<126)h=Buffer.from([0x81,n]);else if(n<65536){h=Buffer.alloc(4);h[0]=0x81;h[1]=126;h.writeUInt16BE(n,2)}else{h=Buffer.alloc(10);h[0]=0x81;h[1]=127;h.writeBigUInt64BE(BigInt(n),2)}return Buffer.concat([h,b])}
+const send=(c,o)=>{try{if(!c.sock.destroyed)c.sock.write(frame(JSON.stringify(o)))}catch(e){}};
+const others=(c,o)=>{if(c.room)for(const p of c.room.players.values())if(p!==c)send(p,o)};
+const pub=c=>({id:c.id,name:c.name,x:c.x,z:c.z,r:c.r,pad:c.pad});
+function drop(c){if(c.gone)return;c.gone=1;if(c.room){c.room.players.delete(c.id);others(c,{t:'leave',id:c.id});if(c.room.players.size==0&&rooms.size>1)rooms.delete(c.room.id)}try{c.sock.destroy()}catch(e){}}
+function msg(c,m){
+ if(m.t=='hi'){if(c.room)return;c.name=String(m.name||'player').replace(/[<>&"]/g,'').slice(0,16)||'player';const r=findRoom();c.room=r;r.players.set(c.id,c);send(c,{t:'room',id:r.id,you:c.id,players:[...r.players.values()].map(pub)});others(c,{t:'join',p:pub(c)});return}
+ if(!c.room)return;
+ if(m.t=='pos'){c.x=+m.x||0;c.z=+m.z||0;c.r=+m.r||0;others(c,{t:'pos',id:c.id,x:c.x,z:c.z,r:c.r})}
+ else if(m.t=='pad'){c.pad=m.k|0;others(c,{t:'pad',id:c.id,k:c.pad})}
+ else if(m.t=='go'){if(c.pad<0)return;const party=[...c.room.players.values()].filter(p=>p.pad==c.pad).map(p=>p.id);for(const id of party){const p=c.room.players.get(id);p.party=party;if(p!==c)send(p,{t:'go',from:c.id,st:m.st|0})}}
+ else if(m.t=='stat'){for(const id of(c.party||[])){const p=c.room.players.get(id);if(p&&p!==c)send(p,{t:'stat',id:c.id,w:m.w|0,h:m.h|0})}}
+ else if(m.t=='devauth'){const f=ipFail.get(c.ip)||0;if(!DEVPW||f>=8||(c.devTry||0)>=5){send(c,{t:'dev',ok:false,why:'locked'});return}c.devTry=(c.devTry||0)+1;
+  if(crypto.timingSafeEqual(dh(m.pw),dh(DEVPW))){c.dev=true;c.devTry=0;send(c,{t:'dev',ok:true})}else{ipFail.set(c.ip,f+1);send(c,{t:'dev',ok:false})}}
+ else if(m.t=='tr'){const p=c.room.players.get(m.to|0);if(p)send(p,{t:'tr',from:c.id,op:String(m.op).slice(0,8),u:m.u&&{u:m.u.u|0,s:m.u.s?1:0,c:m.u.c?1:0,g:m.u.g?String(m.u.g).slice(0,16):0,id:m.u.id|0}})}
 }
-function broadcast(room, data, except) {
-  for (const p of room.players.values()) if (p.ws !== except) send(p.ws, data);
-}
-function roomList() {
-  return [...rooms.values()].map(r => ({id:r.id, players:r.players.size, capacity:ROOM_CAPACITY}));
-}
-function chooseRoom() {
-  for (const r of rooms.values()) if (r.players.size < ROOM_CAPACITY) return r;
-  const r = {id:nextRoomId++, players:new Map()};
-  rooms.set(r.id, r);
-  return r;
-}
-function cleanName(v) {
-  return String(v || 'Player').replace(/[<>\\u0000-\\u001f]/g,'').trim().slice(0,24) || 'Player';
-}
-function remove(ws) {
-  const p = clients.get(ws);
-  if (!p) return;
-  clients.delete(ws);
-  const r = rooms.get(p.room);
-  if (r) {
-    r.players.delete(p.id);
-    broadcast(r, {t:'leave', id:p.id});
-    if (!r.players.size) rooms.delete(r.id);
-  }
-  if (p.trade) cancelTrade(p);
-}
-function playerSummary(p) {
-  return {id:p.id, name:p.name, x:p.x, z:p.z, r:p.r, pad:p.pad};
-}
-function cancelTrade(p) {
-  const tr=p.trade;
-  if (!tr) return;
-  const other=clients.get(tr.other);
-  if (other) { other.trade=null; send(other.ws,{t:'tr',op:'cancel',from:p.id}); }
-  p.trade=null;
-}
-function handleTrade(p, m) {
-  const target=Number(m.to);
-  const other=[...clients.values()].find(x=>x.id===target);
-  if (!other || other.room!==p.room || other===p) return;
-  if (m.op==='req') {
-    if (p.trade || other.trade) return send(p.ws,{t:'tr',op:'no',from:other.id});
-    p.trade={other:other.id, role:'requester'};
-    other.trade={other:p.id, role:'target'};
-    send(other.ws,{t:'tr',op:'req',from:p.id});
-  } else if (m.op==='acc' || m.op==='no') {
-    send(other.ws,{t:'tr',op:m.op,from:p.id});
-    if (m.op==='no') {p.trade=null; other.trade=null;}
-  } else if (m.op==='offer') {
-    if (!p.trade || p.trade.other!==other.id || !m.u || !Number.isInteger(Number(m.u.id))) return;
-    // Relay only. V1 client inventory is still local; authoritative item ownership requires V2 account API.
-    send(other.ws,{t:'tr',op:'offer',from:p.id,u:m.u});
-  } else if (m.op==='ok') {
-    if (!p.trade || p.trade.other!==other.id) return;
-    send(other.ws,{t:'tr',op:'ok',from:p.id});
-  } else if (m.op==='cancel') {
-    cancelTrade(p);
-  }
-}
-
-wss.on('connection', ws => {
-  ws.isAlive=true;
-  ws.on('pong',()=>ws.isAlive=true);
-  ws.on('message', raw => {
-    let m;
-    try { m=JSON.parse(raw.toString()); } catch { return; }
-    if (!m || typeof m.t!=='string') return;
-    let p=clients.get(ws);
-    if (m.t==='hi' && !p) {
-      const room=chooseRoom();
-      p={id:nextPlayerId++, ws, room:room.id, name:cleanName(m.name), x:0,z:0,r:0,pad:-1,trade:null};
-      clients.set(ws,p); room.players.set(p.id,p);
-      send(ws,{t:'room',you:p.id,id:room.id,players:[...room.players.values()].filter(x=>x!==p).map(playerSummary),rooms:roomList()});
-      broadcast(room,{t:'join',p:playerSummary(p)},ws);
-      return;
-    }
-    if (!p) return;
-    const room=rooms.get(p.room);
-    if (m.t==='pos') {
-      p.x=Number(m.x)||0; p.z=Number(m.z)||0; p.r=Number(m.r)||0;
-      broadcast(room,{t:'pos',id:p.id,x:p.x,z:p.z,r:p.r},ws);
-    } else if (m.t==='pad') {
-      p.pad=Number.isInteger(m.k)?m.k:-1;
-      broadcast(room,{t:'pad',id:p.id,k:p.pad},ws);
-    } else if (m.t==='go') {
-      if (Number.isInteger(m.st)) broadcast(room,{t:'go',st:m.st},ws);
-    } else if (m.t==='stat') {
-      broadcast(room,{t:'stat',id:p.id,w:Number(m.w)||0,h:Number(m.h)||0},ws);
-    } else if (m.t==='tr') handleTrade(p,m);
-    else if (m.t==='rooms') send(ws,{t:'rooms',rooms:roomList()});
-  });
-  ws.on('close',()=>remove(ws));
-  ws.on('error',()=>remove(ws));
-});
-
-const heartbeat=setInterval(()=>{
-  for (const ws of wss.clients) {
-    if (!ws.isAlive) { ws.terminate(); continue; }
-    ws.isAlive=false; ws.ping();
-  }
-},30000);
-server.listen(PORT,'0.0.0.0',()=>console.log(`Toilet TD Multiplayer V1 listening on ${PORT}`));
-process.on('SIGTERM',()=>{clearInterval(heartbeat);wss.close(()=>server.close());});
+function parse(c){
+ for(;;){const b=c.buf;if(b.length<2)return;const op=b[0]&15;let len=b[1]&127,off=2;
+  if(len==126){if(b.length<4)return;len=b.readUInt16BE(2);off=4}else if(len==127){if(b.length<10)return;len=Number(b.readBigUInt64BE(2));off=10}
+  if(len>65536)return drop(c);const masked=b[1]&128;if(masked)off+=4;if(b.length<off+len)return;
+  let pl=Buffer.from(b.subarray(off,off+len));if(masked){const mk=b.subarray(off-4,off);for(let i=0;i<pl.length;i++)pl[i]^=mk[i&3]}
+  c.buf=b.subarray(off+len);
+  if(op==8)return drop(c);
+  if(op==9){try{const h=Buffer.from([0x8a,pl.length]);c.sock.write(Buffer.concat([h,pl]))}catch(e){}}
+  else if(op==1){let m;try{m=JSON.parse(pl.toString())}catch(e){continue}msg(c,m)}}}
+const srv=http.createServer((q,s)=>{if(q.url==='/health'){s.writeHead(200,{'content-type':'application/json'});return s.end(JSON.stringify({ok:true,rooms:rooms.size}))}s.writeHead(200);s.end('Toilet TD relay: '+rooms.size+' rooms')});
+srv.on('upgrade',(req,sock)=>{const key=req.headers['sec-websocket-key'];if(!key)return sock.destroy();
+ sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+crypto.createHash('sha1').update(key+GUID).digest('base64')+'\r\n\r\n');
+ const c={ip:String(req.headers['x-forwarded-for']||sock.remoteAddress).split(',')[0].trim(),sock,id:pid++,name:'?',x:0,z:0,r:0,pad:-1,room:null,buf:Buffer.alloc(0)};
+ sock.on('data',d=>{c.buf=Buffer.concat([c.buf,d]);parse(c)});sock.on('close',()=>drop(c));sock.on('error',()=>drop(c))});
+setInterval(()=>{for(const r of rooms.values())for(const p of r.players.values()){try{p.sock.write(Buffer.from([0x89,0]))}catch(e){}}},25000).unref();
+if(require.main===module)srv.listen(PORT,()=>console.log('relay listening on',PORT));
+module.exports=srv;

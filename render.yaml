@@ -5,6 +5,9 @@ services:
     plan: free
     buildCommand: npm install
     startCommand: npm start
+    healthCheckPath: /health
     envVars:
       - key: ROOM_CAPACITY
         value: "20"
+      - key: DEV_PASSWORD
+        sync: false
