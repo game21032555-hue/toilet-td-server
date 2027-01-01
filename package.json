@@ -1,1 +1,1 @@
-{"name":"toilet-td-multiplayer-server","version":"3.0.0","private":true,"main":"server.js","scripts":{"start":"node server.js","check":"node --check server.js"},"engines":{"node":">=18"}}
+{"name":"toilet-td-multiplayer-server","version":"4.0.0","private":true,"main":"server.js","scripts":{"start":"node server.js","check":"node --check server.js"},"engines":{"node":">=18"}}

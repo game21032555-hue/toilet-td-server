@@ -8,6 +8,14 @@ const rooms=new Map();let rid=1,pid=1;
 let gBoost=null;
 const boostInfo=()=>gBoost&&gBoost.until>Date.now()?{b:gBoost.b,sec:Math.round((gBoost.until-Date.now())/1000)}:null;
 const clampN=(v,mx)=>{const n=+v;return isFinite(n)&&n>0?Math.min(n,mx):1};
+// V4: endless ranking. A cycle = the first 100 players who enter endless. 5 minutes after the 100th entry the cycle is ranked by best wave:
+// everyone in it gets a Firework unit and rank 1 also gets +50000 gems. Rewards are claimed with a secret token kept on the device.
+const E_TOTAL=100,E_WAIT=Number(process.env.ENDLESS_WAIT_MS)||5*60*1000,E_BONUS=50000;
+let eCycles=[],eNext=1;
+const eCur=()=>{if(!eCycles.length||eCycles[eCycles.length-1].closedAt)eCycles.push({id:eNext++,list:[],closedAt:0,final:null});return eCycles[eCycles.length-1]};
+const eFind=tok=>{if(!tok)return null;for(const cy of eCycles){const e=cy.list.find(x=>x.token===tok);if(e)return{cy,e}}return null};
+function eFinal(){const n=Date.now();for(const cy of eCycles)if(cy.closedAt&&!cy.final&&n>=cy.closedAt+E_WAIT){cy.final=cy.list.slice().sort((a,b)=>b.wave-a.wave||a.t-b.t).map((r,i)=>({token:r.token,name:r.name,wave:r.wave,rank:i+1,claimed:false}))}}
+
 // Developer password lives ONLY here (environment variable DEV_PASSWORD) - never inside the app.
 const DEVPW=process.env.DEV_PASSWORD||'',dh=x=>crypto.createHash('sha256').update(String(x)).digest(),ipFail=new Map();
 setInterval(()=>ipFail.clear(),10*60*1000);
@@ -36,6 +44,13 @@ else if(m.t=='boost'){ // V3: only an authenticated developer can set boosts; th
   else{const sec=Math.max(60,Math.min(86400,Math.round(+m.sec||0))),x=m.b||{};const b={luck:clampN(x.luck,100),chick:clampN(x.chick,1e6),coin:clampN(x.coin,1e6),gem:clampN(x.gem,1e6),clock:clampN(x.clock,1e6),exp:clampN(x.exp,1e6)};gBoost={b,until:Date.now()+sec*1000};o={t:'boost',b,sec}}
   for(const r of rooms.values())for(const p of r.players.values())send(p,o);
   send(c,{t:'boostok',ok:1})}
+else if(m.t=='ent'){let tok=String(m.token||'').slice(0,64),f=eFind(tok);
+  if(!f){tok=crypto.randomBytes(16).toString('hex');const cy=eCur();const e={token:tok,name:c.name,wave:0,t:Date.now()};cy.list.push(e);if(cy.list.length>=E_TOTAL)cy.closedAt=Date.now();f={cy,e}}
+  send(c,{t:'ent',token:tok,cid:f.cy.id,n:f.cy.list.length,closedAt:f.cy.closedAt})}
+else if(m.t=='eres'){const f=eFind(String(m.token||'').slice(0,64));if(f){const w=Math.max(0,Math.min(1e9,Math.floor(+m.wave||0)));if(w>f.e.wave)f.e.wave=w}}
+else if(m.t=='elist'){eFinal();const cur=eCycles.length?eCycles[eCycles.length-1]:null,last=eCycles.slice().reverse().find(cy=>cy.final)||null;
+  send(c,{t:'elist',wait:E_WAIT,cur:cur?{id:cur.id,n:cur.list.length,total:E_TOTAL,closedAt:cur.closedAt}:null,last:last?{id:last.id,rows:last.final.slice(0,10).map(r=>({rank:r.rank,name:r.name,wave:r.wave}))}:null})}
+else if(m.t=='eclaim'){eFinal();const tok=String(m.token||'').slice(0,64),out=[];for(const cy of eCycles)if(cy.final){const r=cy.final.find(x=>x.token===tok);if(r&&!r.claimed){r.claimed=true;out.push({cid:cy.id,rank:r.rank,wave:r.wave,gems:r.rank==1?E_BONUS:0})}}send(c,{t:'eclaim',rewards:out})}
 else if(m.t=='tr'){const p=c.room.players.get(m.to|0);if(p)send(p,{t:'tr',from:c.id,op:String(m.op).slice(0,8),u:m.u&&{u:m.u.u|0,s:m.u.s?1:0,c:m.u.c?1:0,g:m.u.g?String(m.u.g).slice(0,16):0,id:m.u.id|0}})}
 }
 function parse(c){
