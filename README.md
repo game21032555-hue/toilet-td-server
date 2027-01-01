@@ -1,7 +1,15 @@
-# Toilet TD server V2 (no dependencies)
-Changes from V1: developer login is checked on the SERVER only.
-1. In Render: your service -> Environment -> add `DEV_PASSWORD` = a NEW password (the old one was inside earlier APKs and must be treated as leaked).
-2. Redeploy. The password is never stored in the app or in this repo.
-3. In the game (online): press the 🔑 button, type the password. Developer tools unlock for that session only.
-Protection: wrong tries are limited (5 per connection, 8 per IP per 10 minutes). If DEV_PASSWORD is not set, developer login is disabled.
-Also: stage start and live stats are sent only to players standing on the same stage pad; trades are relayed as before (not cheat-proof: inventories are still on the phones).
+# Toilet TD Multiplayer Server V3
+
+ของใหม่จาก V2
+- Co-op relay (`rl`): โฮสต์ส่งสถานะด่านให้ผู้เล่นในจุดเดียวกัน และรับคำขอ วาง/อัปเกรด/ขาย/สกิล จากเพื่อน
+- ข้อความ `go` มีรายชื่อผู้เล่นในจุด (`party`) เพื่อให้วาร์ปไปด่านเดียวกัน
+- บูสต์ทั้งเซิร์ฟเวอร์ (`boost`): เฉพาะผู้พัฒนาที่ล็อกอินด้วย DEV_PASSWORD ตั้งค่าและระยะเวลาได้ ผู้เล่นที่เข้าทีหลังจะได้บูสต์ที่ยังไม่หมดเวลา
+- ยังมี DEV_PASSWORD และ /health เหมือนเดิม
+
+## อัปเดตบน Render (ใช้ URL เดิมได้)
+1. แทนที่ server.js และ package.json ใน repo บน GitHub ด้วยของ V3
+2. Render จะ deploy ใหม่ให้อัตโนมัติ (หรือกด Manual Deploy)
+3. ตรวจที่ https://<ชื่อบริการ>.onrender.com/health ต้องได้ {"ok":true,...}
+4. ไม่ต้องเปลี่ยน DEV_PASSWORD
+
+หมายเหตุ: APK รุ่นเก่ายังต่อเซิร์ฟเวอร์นี้ได้ แต่ co-op และบูสต์ทั้งเซิร์ฟเวอร์จะทำงานกับ APK รุ่นใหม่เท่านั้น
