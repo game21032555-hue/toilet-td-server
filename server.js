@@ -44,7 +44,7 @@ function msg(c,m){
  else if(m.t=='go'){if(c.pad<0)return;const party=[...c.room.players.values()].filter(p=>p.pad==c.pad).map(p=>p.id);for(const id of party){const p=c.room.players.get(id);p.party=party;if(p!==c)send(p,{t:'go',from:c.id,st:m.st|0,party})}}
  else if(m.t=='stat'){for(const id of(c.party||[])){const p=c.room.players.get(id);if(p&&p!==c)send(p,{t:'stat',id:c.id,w:m.w|0,h:m.h|0})}}
  else if(m.t=='rl'){if(m.to!==undefined){const p=c.room.players.get(m.to|0);if(p)send(p,{t:'rl',from:c.id,d:m.d});return}for(const id of(c.party||[])){if(id===c.id)continue;const p=c.room.players.get(id);if(p)send(p,{t:'rl',from:c.id,d:m.d})}}
- else if(m.t=='boost'){if(!c.dev){send(c,{t:'boostok',ok:0});return}let o;if(m.off){gBoost=null;o={t:'boost',off:1}}else{const sec=Math.max(60,Math.min(86400,Math.round(+m.sec||0))),x=m.b||{};const b={luck:clampN(x.luck,100),chick:clampN(x.chick,1e6),coin:clampN(x.coin,1e6),gem:clampN(x.gem,1e6),clock:clampN(x.clock,1e6),exp:clampN(x.exp,1e6)};gBoost={b,until:Date.now()+sec*1000};o={t:'boost',b,sec}}for(const r of rooms.values())for(const p of r.players.values())send(p,o);send(c,{t:'boostok',ok:1})}
+ else if(m.t=='boost'){if(!c.dev){send(c,{t:'boostok',ok:0});return}let o;if(m.off){gBoost=null;o={t:'boost',off:1}}else{const sec=Math.max(60,Math.min(86400,Math.round(+m.sec||0))),x=m.b||{};const b={luck:clampN(x.luck,100),chick:clampN(x.chick,1e6),coin:clampN(x.coin,1e6),gem:clampN(x.gem,1e6),clock:clampN(x.clock,1e6),exp:clampN(x.exp,1e6),clover:clampN(x.clover,1e6)};gBoost={b,until:Date.now()+sec*1000};o={t:'boost',b,sec}}for(const r of rooms.values())for(const p of r.players.values())send(p,o);send(c,{t:'boostok',ok:1})}
  else if(m.t=='devauth'){const f=ipFail.get(c.ip)||0;if(!DEVPW||f>=8||(c.devTry||0)>=5){send(c,{t:'dev',ok:false,why:'locked'});return}c.devTry=(c.devTry||0)+1;
   if(crypto.timingSafeEqual(dh(m.pw),dh(DEVPW))){c.dev=true;c.devTry=0;send(c,{t:'dev',ok:true})}else{ipFail.set(c.ip,f+1);send(c,{t:'dev',ok:false})}}
  else if(m.t=='ent'){eTick();const cy=eOpen();let tok=String(m.token||'').slice(0,64);let e=cy.list.find(x=>x.token===tok);
@@ -77,7 +77,7 @@ function parse(c){
   if(op==8)return drop(c);
   if(op==9){try{const h=Buffer.from([0x8a,pl.length]);c.sock.write(Buffer.concat([h,pl]))}catch(e){}}
   else if(op==1){let m;try{m=JSON.parse(pl.toString())}catch(e){continue}msg(c,m)}}}
-const srv=http.createServer((q,s)=>{if(q.url==='/health'){s.writeHead(200,{'content-type':'application/json'});return s.end(JSON.stringify({ok:true,rooms:rooms.size,v:6}))}s.writeHead(200);s.end('Toilet TD relay: '+rooms.size+' rooms')});
+const srv=http.createServer((q,s)=>{if(q.url==='/health'){s.writeHead(200,{'content-type':'application/json'});return s.end(JSON.stringify({ok:true,rooms:rooms.size,v:7}))}s.writeHead(200);s.end('Toilet TD relay: '+rooms.size+' rooms')});
 srv.on('upgrade',(req,sock)=>{const key=req.headers['sec-websocket-key'];if(!key)return sock.destroy();
  sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+crypto.createHash('sha1').update(key+GUID).digest('base64')+'\r\n\r\n');
  const c={ip:String(req.headers['x-forwarded-for']||sock.remoteAddress).split(',')[0].trim(),sock,id:pid++,name:'?',x:0,z:0,r:0,pad:-1,room:null,buf:Buffer.alloc(0)};
